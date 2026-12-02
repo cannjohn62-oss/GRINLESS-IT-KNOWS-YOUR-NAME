@@ -1,0 +1,1130 @@
+"name": "flowsome",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "server": "node server.js",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1",
+    "socket.io-client": "^4.8.1",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "vite": "^6<!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="UTF-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>Hospital Horror VR</title>
+    </head>
+    <body>
+      <div id="hud">
+        <header>
+          <strong>HOSPITAL HORROR</strong>
+          <span id="roomLabel">ROOM: PUBLIC</span>
+          <span id="playerCount">PLAYERS: 1</span>
+        </header>
+    
+        <nav>
+          <button id="computerButton">Computer</button>
+          <button id="roomButton">Private room</button>
+          <button id="vrButton">Enter VR</button>
+        </nav>
+    
+        <section id="computer" class="panel hidden">
+          <h2>HOSPITAL COMPUTER</h2>
+          <p>Change your gorilla colour</p>
+          <input id="colour" type="color" value="#7650cc">
+          <button id="applyColour">Apply colour</button>
+          <hr>
+          <button id="createRoom">Create private room</button>
+          <input id="roomCode" maxlength="6" placeholder="ENTER ROOM CODE">
+          <button id="joinRoom">Join room</button>
+          <p id="computerMessage"></p>
+          <button id="closeComputer">Close</button>
+        </section>
+    
+        <section id="scare" class="hidden">
+          <h1>IT FOUND YOU</h1>
+          <p>RUN.</p>
+        </section>
+    
+        <footer>
+          Desktop: WASD to move · Mouse to look · E for computer
+          <br>
+          VR: Move your controllers to swing your arms
+        </footer>
+      </div>
+    
+      <script type="module" src="/src/main.js"></script>
+    </body>
+    </html>place-content: center;
+    text-align: center;
+    background: #710000ed;
+    color: white;
+    animation: flash 0.12s infinite alternate;
+  }
+  
+  #scare h1 {
+    font-size: clamp(42px, 10vw, 100px);
+    margin: 0;
+    text-shadow: 0 0 25px red;
+  }
+  
+  #scare p {
+    font-size: 30px;
+  }
+  
+  @keyframes flash {
+    from { background: #350000ed; }
+    to { background: #a00000ed; }
+  }
+  room.players.delete(socket.id);
+
+  io.to(currentRoom).emit(
+    "playerList",
+    [...room.players.values()]
+  );
+
+  if (room.players.size === 0 && currentRoom !== "PUBLIC") {
+    rooms.delete(currentRoom);
+  }
+});
+});
+
+app.get("/", (req, res) => {
+res.send("Hospital Horror multiplayer server is running!");
+});
+
+server.listen(3001, "0.0.0.0", () => {
+console.log("Multiplayer server running on port 3001");
+});import express from "express";
+import http from "http";
+import { Server } from "socket.io";
+
+const app = express();
+const server = http.createServer(app);
+
+const io = new Server(server, {
+  cors: { origin: "*" }
+});
+
+const rooms = new Map();
+
+function getRoom(code) {
+  if (!rooms.has(code)) {
+    rooms.set(code, {
+      players: new Map(),
+      monster: { x: 0, y: 0, z: -12 }
+    });
+  }
+
+  return rooms.get(code);
+}
+
+io.on("connection", socket => {
+  let currentRoom = null;
+
+  socket.on("joinRoom", rawCode => {
+    const code = String(rawCode || "PUBLIC")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 6);
+
+    if (!code) return;
+
+    const room = getRoom(code);
+
+    if (room.players.size >= 10 && !room.players.has(socket.id)) {
+      socket.emit("roomError", "This room is full.");
+      return;
+    }
+
+    if (currentRoom) {
+      const oldRoom = rooms.get(currentRoom);
+
+      socket.leave(currentRoom);
+
+      if (oldRoom) {
+        oldRoom.players.delete(socket.id);
+        io.to(currentRoom).emit(
+          "playerList",
+          [...oldRoom.players.values()]
+        );
+
+        if (oldRoom.players.size === 0 && currentRoom !== "PUBLIC") {
+          rooms.delete(currentRoom);
+        }
+      }
+    }
+
+    currentRoom = code;
+    socket.join(code);
+
+    const player = {
+      id: socket.id,
+      x: 0,
+      y: 0,
+      z: 9,
+      colour: "#7650cc",
+      rotation: 0
+    };
+
+    room.players.set(socket.id, player);
+
+    socket.emit("joinedRoom", {
+      code,
+      players: [...room.players.values()],
+      monster: room.monster
+    });
+
+    io.to(code).emit("playerList", [...room.players.values()]);
+  });
+
+  socket.on("playerUpdate", data => {
+    if (!currentRoom) return;
+
+    const room = rooms.get(currentRoom);
+    if (!room || !room.players.has(socket.id)) return;
+
+    const old = room.players.get(socket.id);
+
+    const updated = {
+      ...old,
+      x: Number(data.x) || 0,
+      y: Number(data.y) || 0,
+      z: Number(data.z) || 0,
+      rotation: Number(data.rotation) || 0,
+      colour: /^#[0-9a-fA-F]{6}$/.test(data.colour)
+        ? data.colour
+        : old.colour
+    };
+
+    room.players.set(socket.id, updated);
+
+    socket.to(currentRoom).emit("playerMoved", updated);
+  });
+
+  socket.on("monsterUpdate", data => {
+    if (!currentRoom) return;
+
+    const room = rooms.get(currentRoom);
+    if (!room) return;
+
+    room.monster = {
+      x: Number(data.x) || 0,
+      y: Number(data.y) || 0,
+      z: Number(data.z) || 0
+    };
+
+    socket.to(currentRoom).emit("monsterMoved", room.monster);
+  });
+
+  socket.on("disconnect", () => {
+    if (!currentRoom) return;
+
+    const room = rooms.get(currentRoom);
+    if (!room) return;
+
+    room.players.delete(socket.id);
+
+    io.to(currentRoom).emit(
+      "playerList",
+      [...room.players.values()]
+    );
+
+    if (room.players.size === 0 && currentRoom !== "PUBLIC") {
+      rooms.delete(currentRoom);
+    }
+  });
+});
+
+app.get("/", (req, res) => {
+  res.send("Hospital Horror multiplayer server is running!");
+});
+
+server.listen(3001, "0.0.0.0", () => {
+  console.log("Multiplayer server running on port 3001");
+});
+
+
+5. src/main.js
+This is the important part. It creates the hospital, gorillas and upgraded monster.
+
+The monster has a custom-built head, jaw, individual teeth, glowing eyes, long arms, fingers and claws.
+import * as THREE from "three";
+import { io } from "socket.io-client";
+import "./style.css";
+
+// ==========================================
+// SETUP
+// ==========================================
+
+const socket = io(`http://${location.hostname}:3001`);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x08080d);
+scene.fog = new THREE.Fog(0x08080d, 12, 55);
+
+const camera = new THREE.PerspectiveCamera(
+  75,
+  innerWidth / innerHeight,
+  0.1,
+  100
+);
+
+camera.position.set(0, 1.7, 9);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0x9999bb, 0x171017, 1.5));
+
+const mainLight = new THREE.DirectionalLight(0xffffff, 1.5);
+mainLight.position.set(5, 12, 5);
+mainLight.castShadow = true;
+scene.add(mainLight);
+
+const clock = new THREE.Clock();
+
+let colour = "#7650cc";
+let yaw = 0;
+let pitch = 0;
+let monsterScareCooldown = false;
+let lastPlayerUpdate = 0;
+let lastMonsterUpdate = 0;
+let joined = false;
+
+const remotePlayers = new Map();
+
+// ==========================================
+// MATERIALS
+// ==========================================
+
+const mat = {
+  floor: new THREE.MeshStandardMaterial({ color: 0x34343a }),
+  wall: new THREE.MeshStandardMaterial({ color: 0xb7b7b2 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x242129 }),
+  metal: new THREE.MeshStandardMaterial({
+    color: 0x626a70,
+    metalness: 0.6,
+    roughness: 0.4
+  }),
+  mattress: new THREE.MeshStandardMaterial({ color: 0xd0d0ca })
+};
+
+// ==========================================
+// BUILDING HELPERS
+// ==========================================
+
+function box(x, y, z, sx, sy, sz, material) {
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(sx, sy, sz),
+    material
+  );
+
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  scene.add(mesh);
+  return mesh;
+}
+
+function light(x, y, z, colour = 0xffe8d0, intensity = 1.5) {
+  const lamp = new THREE.PointLight(colour, intensity, 12);
+  lamp.position.set(x, y, z);
+  scene.add(lamp);
+}
+
+function makeHospital() {
+  // Hospital corridor
+  box(0, -0.15, -7, 12, 0.3, 32, mat.floor);
+  box(-6, 2, -7, 0.3, 4, 32, mat.wall);
+  box(6, 2, -7, 0.3, 4, 32, mat.wall);
+  box(0, 4.1, -7, 12, 0.3, 32, mat.dark);
+  box(0, 2, -23, 12, 4, 0.3, mat.wall);
+
+  // Safe lobby
+  box(0, -0.15, 9, 18, 0.3, 12, mat.floor);
+  box(-9, 2, 9, 0.3, 4, 12, mat.wall);
+  box(9, 2, 9, 0.3, 4, 12, mat.wall);
+  box(0, 2, 15, 18, 4, 0.3, mat.wall);
+  box(0, 4.1, 9, 18, 0.3, 12, mat.dark);
+
+  // Corridor lights
+  for (let z = -20; z <= 2; z += 5) {
+    light(0, 3.4, z, 0xffe4c9, 1.5);
+    box(0, 3.85, z, 2, 0.08, 0.6,
+      new THREE.MeshBasicMaterial({ color: 0xffe9d0 }));
+  }
+
+  // Lobby lights
+  for (const x of [-5, 0, 5]) {
+    light(x, 3.3, 9, 0x9bbdff, 2);
+  }
+
+  // Beds
+  for (const z of [-5, -12, -18]) {
+    const x = z === -12 ? -3 : 3;
+
+    box(x, 0.45, z, 2.2, 0.3, 3.4, mat.metal);
+    box(x, 0.7, z, 2.1, 0.25, 3.2, mat.mattress);
+    box(x, 0.88, z + 1.1, 1.2, 0.18, 0.7, mat.mattress);
+  }
+
+  // Reception
+  box(0, 0.7, 12, 4, 1.4, 1, mat.dark);
+
+  // Doors and room dividers
+  for (const z of [-3, -10, -16]) {
+    box(-5.7, 1.5, z, 0.1, 3, 2, mat.dark);
+  }
+
+  // Warning signs
+  makeSign("SAFE LOBBY", 0, 3, 14.7, "#39ff91");
+  makeSign("WARD 01", 0, 3, -2, "#ffffff");
+  makeSign("DANGER", 0, 3, -22.7, "#ff2222");
+}
+
+function makeSign(text, x, y, z, colour) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 128;
+
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#15151b";
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = colour;
+  ctx.font = "bold 48px Arial";
+  ctx.textAlign = "center";
+  ctx.fillText(text, 256, 82);
+
+  const texture = new THREE.CanvasTexture(canvas);
+
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(4, 1),
+    new THREE.MeshBasicMaterial({ map: texture })
+  );
+
+  sign.position.set(x, y, z);
+  scene.add(sign);
+}
+
+makeHospital();
+
+// ==========================================
+// GORILLA PLAYER
+// ==========================================
+
+function makeGorilla(furColour) {
+  const group = new THREE.Group();
+
+  const fur = new THREE.MeshStandardMaterial({
+    color: furColour,
+    roughness: 0.9
+  });
+
+  const face = new THREE.MeshStandardMaterial({ color: 0x292027 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xffffff });
+  const black = new THREE.MeshStandardMaterial({ color: 0x050505 });
+
+  function sphere(parent, x, y, z, sx, sy, sz, material) {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 16, 12),
+      material
+    );
+
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, sy, sz);
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  sphere(group, 0, 0.8, 0, 0.48, 0.62, 0.34, fur);
+  sphere(group, 0, 1.55, 0, 0.4, 0.42, 0.38, fur);
+  sphere(group, 0, 1.45, -0.36, 0.3, 0.23, 0.12, face);
+
+  for (const x of [-0.14, 0.14]) {
+    sphere(group, x, 1.65, -0.365, 0.07, 0.07, 0.04, white);
+    sphere(group, x, 1.65, -0.405, 0.035, 0.04, 0.025, black);
+  }
+
+  const arms = [];
+
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.4, 1.1, 0);
+
+    sphere(arm, side * 0.42, -0.15, 0,
+      0.24, 0.48, 0.24, fur);
+
+    sphere(arm, side * 0.8, -0.45, -0.03,
+      0.27, 0.19, 0.25, fur);
+
+    group.add(arm);
+    arms.push(arm);
+  }
+
+  for (const side of [-1, 1]) {
+    sphere(group, side * 0.22, 0.2, 0,
+      0.19, 0.35, 0.2, fur);
+  }
+
+  group.userData.setColour = value => fur.color.set(value);
+  group.userData.arms = arms;
+
+  return group;
+}
+
+const player = makeGorilla(colour);
+scene.add(player);
+
+// ==========================================
+// THE NEW HORROR MONSTER
+// ==========================================
+
+function makeMonster() {
+  const monster = new THREE.Group();
+
+  const flesh = new THREE.MeshStandardMaterial({
+    color: 0x574044,
+    roughness: 0.95
+  });
+
+  const paleFlesh = new THREE.MeshStandardMaterial({
+    color: 0xa18b8a,
+    roughness: 0.9
+  });
+
+  const darkFlesh = new THREE.MeshStandardMaterial({
+    color: 0x24191d,
+    roughness: 1
+  });
+
+  const mouthMaterial = new THREE.MeshStandardMaterial({
+    color: 0x080204,
+    roughness: 1
+  });
+
+  const teethMaterial = new THREE.MeshStandardMaterial({
+    color: 0xe6ded0,
+    roughness: 0.35
+  });
+
+  const eyeMaterial = new THREE.MeshStandardMaterial({
+    color: 0xff0000,
+    emissive: 0xff0000,
+    emissiveIntensity: 5
+  });
+
+  function ellipsoid(parent, x, y, z, sx, sy, sz, material) {
+    const mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 24, 16),
+      material
+    );
+
+    mesh.position.set(x, y, z);
+    mesh.scale.set(sx, sy, sz);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function cylinderBetween(parent, start, end, radius, material) {
+    const direction = new THREE.Vector3().subVectors(end, start);
+    const length = direction.length();
+
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        radius * 0.7,
+        radius,
+        length,
+        10
+      ),
+      material
+    );
+
+    mesh.position.copy(start).add(end).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(
+      new THREE.Vector3(0, 1, 0),
+      direction.normalize()
+    );
+
+    mesh.castShadow = true;
+    parent.add(mesh);
+    return mesh;
+  }
+
+  // Torso
+  ellipsoid(monster, 0, 0.95, 0, 0.48, 0.72, 0.34, flesh);
+
+  // Hunched shoulders
+  ellipsoid(monster, 0, 1.45, 0, 0.7, 0.34, 0.37, darkFlesh);
+
+  // Neck
+  ellipsoid(monster, 0, 1.65, -0.04, 0.28, 0.35, 0.28, flesh);
+
+  // Huge head
+  ellipsoid(monster, 0, 1.95, -0.1, 0.48, 0.5, 0.42, paleFlesh);
+
+  // Forehead and cheek tissue
+  ellipsoid(monster, 0, 2.23, -0.12, 0.4, 0.23, 0.36, flesh);
+
+  ellipsoid(monster, -0.31, 1.88, -0.37,
+    0.2, 0.2, 0.14, darkFlesh);
+
+  ellipsoid(monster, 0.31, 1.88, -0.37,
+    0.2, 0.2, 0.14, darkFlesh);
+
+  // Giant black mouth
+  ellipsoid(monster, 0, 1.73, -0.48,
+    0.34, 0.29, 0.11, mouthMaterial);
+
+  // Lower jaw
+  ellipsoid(monster, 0, 1.48, -0.43,
+    0.31, 0.12, 0.12, paleFlesh);
+
+  // Red glowing eyes
+  for (const side of [-1, 1]) {
+    const eye = ellipsoid(
+      monster,
+      side * 0.2,
+      2.04,
+      -0.45,
+      0.095,
+      0.09,
+      0.055,
+      eyeMaterial
+    );
+
+    const eyeLight = new THREE.PointLight(0xff0000, 0.7, 2);
+    eyeLight.position.copy(eye.position);
+    monster.add(eyeLight);
+  }
+
+  // Individual pointed teeth
+  for (let i = 0; i < 9; i++) {
+    const x = -0.25 + i * 0.0625;
+
+    const tooth = new THREE.Mesh(
+      new THREE.ConeGeometry(0.035, 0.14, 6),
+      teethMaterial
+    );
+
+    tooth.position.set(x, 1.91, -0.565);
+    tooth.rotation.x = Math.PI;
+    tooth.castShadow = true;
+    monster.add(tooth);
+
+    const lowerTooth = new THREE.Mesh(
+      new THREE.ConeGeometry(0.03, 0.12, 6),
+      teethMaterial
+    );
+
+    lowerTooth.position.set(x, 1.56, -0.55);
+    lowerTooth.castShadow = true;
+    monster.add(lowerTooth);
+  }
+
+  // Long arms with elbows, wrists and claws
+  const limbs = [];
+
+  for (const side of [-1, 1]) {
+    const shoulder = new THREE.Vector3(side * 0.43, 1.45, 0);
+    const elbow = new THREE.Vector3(side * 0.85, 0.8, -0.05);
+    const wrist = new THREE.Vector3(side * 1.15, 0.25, -0.2);
+
+    cylinderBetween(monster, shoulder, elbow, 0.17, flesh);
+    ellipsoid(monster, elbow.x, elbow.y, elbow.z,
+      0.18, 0.18, 0.18, darkFlesh);
+
+    cylinderBetween(monster, elbow, wrist, 0.12, paleFlesh);
+
+    ellipsoid(monster, wrist.x, wrist.y, wrist.z,
+      0.2, 0.16, 0.2, flesh);
+
+    // Four long fingers
+    for (let finger = 0; finger < 4; finger++) {
+      const offset = (finger - 1.5) * 0.09;
+
+      const start = new THREE.Vector3(
+        wrist.x + offset,
+        wrist.y,
+        wrist.z - 0.1
+      );
+
+      const end = new THREE.Vector3(
+        wrist.x + offset * 1.6,
+        wrist.y - 0.35 - Math.abs(offset),
+        wrist.z - 0.35
+      );
+
+      cylinderBetween(monster, start, end, 0.055, paleFlesh);
+
+      const clawEnd = end.clone();
+      clawEnd.y -= 0.14;
+      clawEnd.z -= 0.08;
+
+      cylinderBetween(monster, end, clawEnd, 0.025, teethMaterial);
+    }
+
+    // Thumb
+    const thumbStart = new THREE.Vector3(
+      wrist.x,
+      wrist.y,
+      wrist.z
+    );
+
+    const thumbEnd = new THREE.Vector3(
+      wrist.x + side * 0.28,
+      wrist.y - 0.18,
+      wrist.z - 0.1
+    );
+
+    cylinderBetween(monster, thumbStart, thumbEnd, 0.06, flesh);
+
+    limbs.push({ side, shoulder, elbow, wrist });
+  }
+
+  // Long crooked legs
+  for (const side of [-1, 1]) {
+    const hip = new THREE.Vector3(side * 0.23, 0.6, 0.05);
+    const knee = new THREE.Vector3(side * 0.35, 0.18, -0.12);
+    const foot = new THREE.Vector3(side * 0.4, 0.08, -0.55);
+
+    cylinderBetween(monster, hip, knee, 0.17, flesh);
+    cylinderBetween(monster, knee, foot, 0.12, paleFlesh);
+
+    ellipsoid(monster, foot.x, foot.y, foot.z,
+      0.19, 0.1, 0.3, darkFlesh);
+  }
+
+  monster.userData.limbs = limbs;
+  return monster;
+}
+
+const monster = makeMonster();
+monster.position.set(0, 0, -12);
+scene.add(monster);
+
+// Red light around the creature
+const monsterGlow = new THREE.PointLight(0xff0000, 1.2, 5);
+monsterGlow.position.set(0, 2, -0.5);
+monster.add(monsterGlow);
+
+// ==========================================
+// MULTIPLAYER
+// ==========================================
+
+function addRemote(data) {
+  if (data.id === socket.id || remotePlayers.has(data.id)) return;
+
+  const avatar = makeGorilla(data.colour || "#7650cc");
+  scene.add(avatar);
+  remotePlayers.set(data.id, avatar);
+  updateRemote(data);
+}
+
+function updateRemote(data) {
+  const avatar = remotePlayers.get(data.id);
+  if (!avatar) return;
+
+  avatar.position.set(data.x || 0, data.y || 0, data.z || 0);
+  avatar.rotation.y = data.rotation || 0;
+  avatar.userData.setColour(data.colour || "#7650cc");
+}
+
+socket.on("joinedRoom", data => {
+  joined = true;
+
+  document.getElementById("roomLabel").textContent =
+    "ROOM: " + data.code;
+
+  for (const p of data.players) addRemote(p);
+
+  if (data.monster) {
+    monster.position.set(data.monster.x, data.monster.y, data.monster.z);
+  }
+});
+
+socket.on("playerList", players => {
+  document.getElementById("playerCount").textContent =
+    "PLAYERS: " + players.length;
+
+  const active = new Set(players.map(p => p.id));
+
+  for (const p of players) {
+    if (p.id !== socket.id) {
+      if (!remotePlayers.has(p.id)) addRemote(p);
+      updateRemote(p);
+    }
+  }
+
+  for (const [id, avatar] of remotePlayers) {
+    if (!active.has(id)) {
+      scene.remove(avatar);
+      remotePlayers.delete(id);
+    }
+  }
+});
+
+socket.on("playerMoved", updateRemote);
+
+socket.on("monsterMoved", position => {
+  monster.position.set(position.x, position.y, position.z);
+});
+
+socket.on("roomError", message => {
+  document.getElementById("computerMessage").textContent = message;
+});
+
+socket.emit("joinRoom", "PUBLIC");
+
+// ==========================================
+// COMPUTER
+// ==========================================
+
+const computer = document.getElementById("computer");
+
+document.getElementById("computerButton").onclick = () => {
+  computer.classList.toggle("hidden");
+};
+
+document.getElementById("roomButton").onclick = () => {
+  computer.classList.remove("hidden");
+};
+
+document.getElementById("closeComputer").onclick = () => {
+  computer.classList.add("hidden");
+};
+
+document.getElementById("applyColour").onclick = () => {
+  colour = document.getElementById("colour").value;
+  player.userData.setColour(colour);
+
+  document.getElementById("computerMessage").textContent =
+    "Your colour has changed!";
+};
+
+document.getElementById("createRoom").onclick = () => {
+  const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+
+  socket.emit("joinRoom", code);
+
+  document.getElementById("computerMessage").textContent =
+    "Creating room " + code + "...";
+};
+
+document.getElementById("joinRoom").onclick = () => {
+  const code = document.getElementById("roomCode")
+    .value.trim().toUpperCase();
+
+  if (code.length !== 6) {
+    document.getElementById("computerMessage").textContent =
+      "Enter a six-character code.";
+    return;
+  }
+
+  socket.emit("joinRoom", code);
+};
+
+// ==========================================
+// DESKTOP MOVEMENT
+// ==========================================
+
+const keys = {};
+let mouseLocked = false;
+
+addEventListener("keydown", event => {
+  keys[event.code] = true;
+
+  if (event.code === "KeyE") {
+    computer.classList.toggle("hidden");
+  }
+});
+
+addEventListener("keyup", event => {
+  keys[event.code] = false;
+});
+
+renderer.domElement.addEventListener("click", () => {
+  if (!renderer.xr.isPresenting) {
+    renderer.domElement.requestPointerLock?.();
+  }
+});
+
+document.addEventListener("pointerlockchange", () => {
+  mouseLocked =
+    document.pointerLockElement === renderer.domElement;
+});
+
+document.addEventListener("mousemove", event => {
+  if (!mouseLocked) return;
+
+  yaw -= event.movementX * 0.002;
+  pitch -= event.movementY * 0.002;
+
+  pitch = THREE.MathUtils.clamp(pitch, -1.3, 1.3);
+});
+
+// ==========================================
+// VR CONTROLLERS
+// ==========================================
+
+const leftController = renderer.xr.getController(0);
+const rightController = renderer.xr.getController(1);
+
+scene.add(leftController);
+scene.add(rightController);
+
+for (const controller of [leftController, rightController]) {
+  const hand = new THREE.Mesh(
+    new THREE.SphereGeometry(0.12, 12, 10),
+    new THREE.MeshStandardMaterial({ color: colour })
+  );
+
+  controller.add(hand);
+}
+
+let previousLeft = new THREE.Vector3();
+let previousRight = new THREE.Vector3();
+let controllerReady = false;
+
+function vrMovement() {
+  if (!renderer.xr.isPresenting) return;
+
+  const left = new THREE.Vector3();
+  const right = new THREE.Vector3();
+
+  leftController.getWorldPosition(left);
+  rightController.getWorldPosition(right);
+
+  if (!controllerReady) {
+    previousLeft.copy(left);
+    previousRight.copy(right);
+    controllerReady = true;
+    return;
+  }
+
+  const movement = previousLeft.clone().sub(left)
+    .add(previousRight.clone().sub(right));
+
+  movement.y = 0;
+  player.position.x += movement.x * 1.4;
+  player.position.z += movement.z * 1.4;
+
+  previousLeft.copy(left);
+  previousRight.copy(right);
+}
+
+// ==========================================
+// PLAYER MOVEMENT AND BOUNDARIES
+// ==========================================
+
+function movePlayer(delta) {
+  const speed = 4 * delta;
+
+  const forward = new THREE.Vector3(
+    -Math.sin(yaw), 0, -Math.cos(yaw)
+  );
+
+  const right = new THREE.Vector3(
+    Math.cos(yaw), 0, -Math.sin(yaw)
+  );
+
+  if (keys.KeyW) player.position.addScaledVector(forward, speed);
+  if (keys.KeyS) player.position.addScaledVector(forward, -speed);
+  if (keys.KeyA) player.position.addScaledVector(right, -speed);
+  if (keys.KeyD) player.position.addScaledVector(right, speed);
+
+  // Basic map boundaries
+  player.position.x = THREE.MathUtils.clamp(
+    player.position.x, -8, 8
+  );
+
+  player.position.z = THREE.MathUtils.clamp(
+    player.position.z, -21, 14
+  );
+
+  player.position.y = 0;
+}
+
+// ==========================================
+// MONSTER CHASE AND JUMPSCARE
+// ==========================================
+
+function showJumpscare() {
+  if (monsterScareCooldown) return;
+
+  monsterScareCooldown = true;
+
+  const scare = document.getElementById("scare");
+  scare.classList.remove("hidden");
+
+  setTimeout(() => {
+    scare.classList.add("hidden");
+
+    // Respawn in the lobby
+    player.position.set(0, 0, 9);
+    monsterScareCooldown = false;
+  }, 1200);
+}
+
+function updateMonster(delta) {
+  if (!joined) return;
+
+  // Monster cannot enter the lobby beyond z = 4.5
+  const target = player.position.clone();
+  target.z = Math.min(target.z, 4.5);
+
+  const direction = target.sub(monster.position);
+  direction.y = 0;
+
+  const distance = direction.length();
+
+  if (distance > 0.1) {
+    direction.normalize();
+
+    const speed = distance < 5 ? 3 : 1.8;
+
+    monster.position.addScaledVector(direction, speed * delta);
+    monster.rotation.y = Math.atan2(direction.x, direction.z);
+  }
+
+  // Crawl pose: hunch the body and swing the limbs.
+  const crawling = Math.abs(monster.position.x) > 4.5;
+
+  monster.rotation.z = crawling ? 0.35 : 0;
+  monster.rotation.x = Math.sin(clock.elapsedTime * 5) * 0.04;
+
+  monster.userData.limbs.forEach((limb, index) => {
+    // Animate the visible long arms.
+    const arm = monster.children[index + 10];
+
+    if (arm) {
+      arm.rotation.z =
+        Math.sin(clock.elapsedTime * 7 + index) * 0.12;
+    }
+  });
+
+  // Jumpscare
+  if (distance < 1.8) {
+    showJumpscare();
+  }
+
+  // Broadcast monster position
+  if (performance.now() - lastMonsterUpdate > 150) {
+    lastMonsterUpdate = performance.now();
+
+    socket.emit("monsterUpdate", {
+      x: monster.position.x,
+      y: monster.position.y,
+      z: monster.position.z
+    });
+  }
+}
+
+// ==========================================
+// CAMERA AND NETWORK
+// ==========================================
+
+function updateCamera() {
+  if (renderer.xr.isPresenting) return;
+
+  camera.position.set(
+    player.position.x,
+    1.7,
+    player.position.z
+  );
+
+  camera.rotation.order = "YXZ";
+  camera.rotation.y = yaw;
+  camera.rotation.x = pitch;
+}
+
+function updateNetwork() {
+  if (performance.now() - lastPlayerUpdate < 80) return;
+
+  lastPlayerUpdate = performance.now();
+
+  socket.emit("playerUpdate", {
+    x: player.position.x,
+    y: player.position.y,
+    z: player.position.z,
+    colour,
+    rotation: yaw
+  });
+}
+
+// ==========================================
+// ENTER VR
+// ==========================================
+
+document.getElementById("vrButton").onclick = async () => {
+  if (!navigator.xr) {
+    alert("WebXR is not supported in this browser.");
+    return;
+  }
+
+  try {
+    const supported = await navigator.xr.isSessionSupported(
+      "immersive-vr"
+    );
+
+    if (!supported) {
+      alert("Your device does not support immersive VR.");
+      return;
+    }
+
+    const session = await navigator.xr.requestSession("immersive-vr", {
+      optionalFeatures: ["local-floor", "bounded-floor"]
+    });
+
+    await renderer.xr.setSession(session);
+    controllerReady = false;
+  } catch (error) {
+    console.error(error);
+    alert("Could not start VR. Check your headset browser.");
+  }
+};
+
+// ==========================================
+// GAME LOOP
+// ==========================================
+
+renderer.setAnimationLoop(() => {
+  const delta = Math.min(clock.getDelta(), 0.05);
+
+  if (renderer.xr.isPresenting) {
+    vrMovement();
+  } else {
+    movePlayer(delta);
+  }
+
+  updateMonster(delta);
+  updateCamera();
+  updateNetwork();
+
+  renderer.render(scene, camera);
+});
+
+// ==========================================
+// RESIZE
+// ==========================================
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+
